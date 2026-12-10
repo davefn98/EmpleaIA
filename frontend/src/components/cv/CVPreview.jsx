@@ -1,5 +1,6 @@
 import React from 'react';
-import { hasCvEducation, hasCvExperience, hasCvText, toCvTextList as toTextList } from '../../utils/cvContent';
+import { getCvExperienceDescription, hasCvEducation, hasCvExperience, hasCvText, toCvTextList as toTextList } from '../../utils/cvContent';
+import { groupWorkExperienceByCompany } from '../../utils/workExperience';
 import {
   CV_FONTS,
   CV_COLORS,
@@ -101,7 +102,7 @@ export const normalizeCvData = (profile = {}, cvData = {}) => {
       period: experience.period || (experience.start_date
         ? `${experience.start_date} - ${experience.end_date || 'Actual'}`
         : ''),
-      description: experience.impact_description || experience.description || '',
+      description: getCvExperienceDescription(experience),
       bullets: toTextList(experience.bullets || experience.achievements)
     })),
     education: (Array.isArray(rawEducation) ? rawEducation : []).filter((record) => hasCvEducation(record) && !record.hidden_from_cv).map((education) => ({
@@ -169,7 +170,12 @@ export default function CVPreview({
   const normalizedCv = normalizeCvData(profile, cvData || {});
   const headline    = normalizedCv.headline;
   const summaryText = normalizedCv.professionalSummary;
-  const expList     = normalizedCv.workExperience;
+  const expList = groupWorkExperienceByCompany(normalizedCv.workExperience)
+    .flatMap(({ company, roles }) => roles.map((experience, index) => ({
+      experience,
+      companyHeading: index === 0 ? company : '',
+      hasNextRole: index < roles.length - 1
+    })));
   const eduList     = normalizedCv.education;
   const skillCategories = normalizedCv.skillCategories;
   const techSkillsArr = normalizedCv.technicalSkills;
@@ -233,6 +239,9 @@ export default function CVPreview({
       ...(isSmall ? { 'data-pdf-keep-together': 'true' } : {})
     };
   };
+  const renderCompanyHeading = (company) => company && (
+    <div className={FSH} style={{ color: COLOR, marginBottom: '4px' }}>{company}</div>
+  );
   const renderExperienceDetails = ({ experience, paragraphStyle = {}, listStyle = {}, bulletStyle = {} }) => (
     <>
       {experience.description && (
@@ -295,14 +304,14 @@ export default function CVPreview({
               <div key="exp">
                 <SectionHeader title="Experiencia Laboral" />
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  {expList.map((exp, i) => (
+                  {expList.map(({ experience: exp, companyHeading }, i) => (
                     <div key={i} {...experienceBreakAttrs(exp)}>
                       <div className="pdf-experience-heading" data-pdf-keep-together="true" style={SECTION_HEADER_GUARD}>
+                        {renderCompanyHeading(companyHeading)}
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
                           <span className={FSH} style={{ color: '#0f172a' }}>{exp.role}</span>
                           <span style={{ fontSize: '8px', color: '#94a3b8', fontWeight: 600 }}>{exp.period || exp.start_date}</span>
                         </div>
-                        <div style={{ fontSize: '9px', color: COLOR, fontWeight: 700 }}>{exp.company}</div>
                       </div>
                       {renderExperienceDetails({ experience: exp, paragraphStyle: { color: '#475569', margin: '2px 0 0', textAlign: 'justify' }, bulletStyle: { color: '#475569' } })}
                     </div>
@@ -437,14 +446,14 @@ export default function CVPreview({
             return activeSections.experience && expList.length > 0 ? (
               <div key="exp">
                 <SectionHeaderMain title="Experiencia Laboral" />
-                {expList.map((exp, i) => (
+                {expList.map(({ experience: exp, companyHeading }, i) => (
                   <div key={i} {...experienceBreakAttrs(exp)} style={{ marginBottom: '8px' }}>
                     <div className="pdf-experience-heading" data-pdf-keep-together="true" style={SECTION_HEADER_GUARD}>
+                      {renderCompanyHeading(companyHeading)}
                       <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                         <span className={FSH} style={{ color: '#0f172a' }}>{exp.role}</span>
                         <span style={{ fontSize: '8px', color: '#94a3b8', fontWeight: 600 }}>{exp.period || exp.start_date}</span>
                       </div>
-                      <div style={{ fontSize: '9px', color: COLOR, fontWeight: 700 }}>{exp.company}</div>
                     </div>
                     {renderExperienceDetails({ experience: exp, paragraphStyle: { color: '#475569', margin: '2px 0 0', textAlign: 'justify' }, bulletStyle: { color: '#475569' } })}
                   </div>
@@ -570,14 +579,14 @@ export default function CVPreview({
             return activeSections.experience && expList.length > 0 ? (
               <div key="exp">
                 <SectionHeader title="Experiencia" />
-                {expList.map((exp, i) => (
-                  <div key={i} {...experienceBreakAttrs(exp)} style={{ marginBottom: '12px', paddingBottom: '12px', borderBottom: i < expList.length - 1 ? '1px solid #f8fafc' : 'none' }}>
-                    <div className="pdf-experience-heading" data-pdf-keep-together="true" style={{ ...SECTION_HEADER_GUARD, display: 'flex', justifyContent: 'space-between', gap: '16px' }}>
-                      <div>
-                      <div className={FSH} style={{ color: '#0f172a', fontWeight: 700 }}>{exp.role}</div>
-                      <div style={{ fontSize: '9px', color: COLOR, fontWeight: 500, marginBottom: '4px' }}>{exp.company}</div>
+                {expList.map(({ experience: exp, companyHeading, hasNextRole }, i) => (
+                  <div key={i} {...experienceBreakAttrs(exp)} style={{ marginBottom: '12px', paddingBottom: hasNextRole ? 0 : '12px', borderBottom: !hasNextRole && i < expList.length - 1 ? '1px solid #f8fafc' : 'none' }}>
+                    <div className="pdf-experience-heading" data-pdf-keep-together="true" style={SECTION_HEADER_GUARD}>
+                      {renderCompanyHeading(companyHeading)}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '16px' }}>
+                        <div className={FSH} style={{ color: '#0f172a', fontWeight: 700 }}>{exp.role}</div>
+                        <span style={{ fontSize: '8px', color: '#94a3b8', lineHeight: '1.5', flexShrink: 0, marginTop: '2px' }}>{exp.period || exp.start_date}</span>
                       </div>
-                      <span style={{ fontSize: '8px', color: '#94a3b8', lineHeight: '1.5', flexShrink: 0, marginTop: '2px' }}>{exp.period || exp.start_date}</span>
                     </div>
                     {renderExperienceDetails({ experience: exp, paragraphStyle: { color: '#64748b', margin: 0, textAlign: 'justify' }, bulletStyle: { color: '#64748b' } })}
                   </div>
@@ -697,14 +706,14 @@ export default function CVPreview({
             return activeSections.experience && expList.length > 0 ? (
               <div key="exp">
                 <SectionHeader title="Trayectoria Profesional" />
-                {expList.map((exp, i) => (
-                  <div key={i} {...experienceBreakAttrs(exp)} style={{ marginBottom: '10px', paddingBottom: '10px', borderBottom: i < expList.length - 1 ? `1px solid ${COLOR}20` : 'none' }}>
+                {expList.map(({ experience: exp, companyHeading, hasNextRole }, i) => (
+                  <div key={i} {...experienceBreakAttrs(exp)} style={{ marginBottom: '10px', paddingBottom: hasNextRole ? 0 : '10px', borderBottom: !hasNextRole && i < expList.length - 1 ? `1px solid ${COLOR}20` : 'none' }}>
                     <div className="pdf-experience-heading" data-pdf-keep-together="true" style={SECTION_HEADER_GUARD}>
+                      {renderCompanyHeading(companyHeading)}
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <div className={FSH} style={{ color: '#0f172a', fontWeight: 900 }}>{exp.role}</div>
                         <div style={{ fontSize: '8px', backgroundColor: `${COLOR}15`, color: COLOR, fontWeight: 700, padding: '2px 8px', borderRadius: '4px' }}>{exp.period || exp.start_date}</div>
                       </div>
-                      <div style={{ fontSize: '9.5px', color: '#475569', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '4px' }}>{exp.company}</div>
                     </div>
                     {renderExperienceDetails({ experience: exp, paragraphStyle: { color: '#475569', margin: 0, textAlign: 'justify' }, bulletStyle: { color: '#475569' } })}
                   </div>
@@ -836,14 +845,14 @@ export default function CVPreview({
             return activeSections.experience && expList.length > 0 ? (
               <div key="exp">
                 <SectionHeader title="work_experience" />
-                {expList.map((exp, i) => (
+                {expList.map(({ experience: exp, companyHeading }, i) => (
                   <div key={i} {...experienceBreakAttrs(exp)} style={{ marginBottom: '10px', paddingLeft: '10px', borderLeft: `2px solid ${COLOR}40` }}>
                     <div className="pdf-experience-heading" data-pdf-keep-together="true" style={SECTION_HEADER_GUARD}>
+                      {renderCompanyHeading(companyHeading)}
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <code style={{ fontSize: '10px', fontWeight: 700, color: COLOR, fontFamily: 'monospace' }}>{exp.role}</code>
                         <span style={{ fontSize: '8px', color: '#64748b', fontFamily: 'monospace' }}>{exp.period || exp.start_date}</span>
                       </div>
-                      <div style={{ fontSize: '9px', color: '#334155', fontWeight: 600, marginBottom: '3px' }}>{exp.company}</div>
                     </div>
                     {renderExperienceDetails({ experience: exp, paragraphStyle: { color: '#475569', margin: 0 }, bulletStyle: { color: '#475569' } })}
                   </div>
@@ -978,14 +987,14 @@ export default function CVPreview({
             return activeSections.experience && expList.length > 0 ? (
               <div key="exp">
                 <SectionHeader title="Experiencia" />
-                {expList.map((exp, i) => (
-                  <div key={i} {...experienceBreakAttrs(exp)} style={{ marginBottom: '10px', paddingBottom: '10px', borderBottom: i < expList.length - 1 ? '1px dashed #f1f5f9' : 'none' }}>
+                {expList.map(({ experience: exp, companyHeading, hasNextRole }, i) => (
+                  <div key={i} {...experienceBreakAttrs(exp)} style={{ marginBottom: '10px', paddingBottom: hasNextRole ? 0 : '10px', borderBottom: !hasNextRole && i < expList.length - 1 ? '1px dashed #f1f5f9' : 'none' }}>
                     <div className="pdf-experience-heading" data-pdf-keep-together="true" style={SECTION_HEADER_GUARD}>
+                      {renderCompanyHeading(companyHeading)}
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
                         <span className={FSH} style={{ color: '#0f172a' }}>{exp.role}</span>
                         <span style={{ fontSize: '8px', color: '#94a3b8', fontStyle: 'italic' }}>{exp.period || exp.start_date}</span>
                       </div>
-                      <div style={{ fontSize: '9px', color: COLOR, fontWeight: 600, marginBottom: '3px' }}>{exp.company}</div>
                     </div>
                     {renderExperienceDetails({ experience: exp, paragraphStyle: { color: '#64748b', margin: 0, textAlign: 'justify' }, bulletStyle: { color: '#64748b' } })}
                   </div>

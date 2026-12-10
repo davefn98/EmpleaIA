@@ -31,10 +31,11 @@ import TemplateSelector from '../components/cv/TemplateSelector';
 import ColorSelector from '../components/cv/ColorSelector';
 import FontSelector from '../components/cv/FontSelector';
 import SectionToggle from '../components/cv/SectionToggle';
-import { applyManualCvEdits, createCvDocumentData, prepareCvGeneration, restoreCvDocument, restoreCvTheme, restoreLetterDocument, letterContextSnapshot, readStoredCvTheme, cvEditorSnapshot } from '../utils/documentDrafts';
+import { applyManualCvEdits, createCvDocumentData, getCvGenerationTarget, prepareCvGeneration, restoreCvDocument, restoreCvTheme, restoreLetterDocument, letterContextSnapshot, readStoredCvTheme, cvEditorSnapshot } from '../utils/documentDrafts';
 import { protectUnsavedChanges } from '../utils/unsavedChanges';
 import { cvDraftPath, letterDraftPath } from '../utils/documentDraftRoute';
 import { missingProfileSaveFields, profileSaveIssues } from '../utils/profileSaveIssues';
+import { assignCvProfileRecordIds, prepareCvProfileChanges, snapshotCvProfileFields } from '../utils/cvProfileChanges';
 import { recordGenerationAttempt } from '../utils/documentGenerationMetrics';
 import { completeDocumentVisit, markDocumentGenerated } from '../utils/documentPreparationTiming';
 import { PILOT_BUILD } from '../utils/pi2Validation';
@@ -111,9 +112,7 @@ export default function Documents({ initialDocType = 'select', navigateTo, mode 
   const isProfileEditor = mode === 'profile';
   const draftId = documentDraft?.id;
   const draftAsCopy = documentDraft?.asCopy;
-  const { toast, showConfirm } = useNotification();
-  const savingCvProfileItem = useRef(false);
-  const [savingToProfile, setSavingToProfile] = useState(false);
+  const { toast } = useNotification();
   const completedGenerationRef = useRef(null);
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState(null);
@@ -186,6 +185,8 @@ export default function Documents({ initialDocType = 'select', navigateTo, mode 
   const [cvProgressStep, setCvProgressStep] = useState('');
   const [downloadingCv, setDownloadingCv] = useState(false);
   const [savingCvDraft, setSavingCvDraft] = useState(false);
+  const [savingCvChanges, setSavingCvChanges] = useState(false);
+  const cvProfileBaseline = useRef(null);
   const [hasUnpersistedCv, setHasUnpersistedCv] = useState(false);
   const [pendingDocumentExit, setPendingDocumentExit] = useState(null);
   const confirmedDocumentExit = useRef(null);
@@ -288,7 +289,10 @@ export default function Documents({ initialDocType = 'select', navigateTo, mode 
           });
         }
 
-        const savedData = linkSavedCvStudies(savedCv?.cv_data || (historical ? JSON.parse(historical) : null), master.academic_background);
+        const savedData = assignCvProfileRecordIds(linkSavedCvStudies(
+          savedCv?.cv_data || (historical ? JSON.parse(historical) : null), master.academic_background,
+        ));
+        cvProfileBaseline.current = savedData ? savedData.profile_baseline ?? snapshotCvProfileFields(savedData) : null;
         const editor = savedData
           ? restoreCvDocument(savedData)
           : { ...master, email: master.contact_email ?? master.email ?? '' };
@@ -687,7 +691,17 @@ export default function Documents({ initialDocType = 'select', navigateTo, mode 
       });
 
       if (data.success && data.cvData) {
-        const regenerated = { ...data.cvData, ...preservedContent, manual_fields: preservedContent.manual_fields ?? [] };
+        const regenerated = assignCvProfileRecordIds({ ...data.cvData, ...preservedContent, manual_fields: preservedContent.manual_fields ?? [] });
+        const nextBaseline = snapshotCvProfileFields(createCvDocumentData(regenerated, currentEditorData()));
+        const previousBaseline = cvProfileBaseline.current;
+        if (previousBaseline) {
+          for (const field of ['work_experience', 'academic_background', 'technical_skills', 'soft_skills']) {
+            if (Object.hasOwn(preservedContent, field)) nextBaseline[field] = previousBaseline[field];
+          }
+          const bio = Object.hasOwn(preservedContent, 'professional_summary') ? previousBaseline.profile.bio : nextBaseline.profile.bio;
+          nextBaseline.profile = { ...previousBaseline.profile, bio };
+        }
+        cvProfileBaseline.current = nextBaseline;
         setFinalCvData(regenerated);
         setHasUnpersistedCv(true);
         if (!previousNarrative) {
@@ -889,7 +903,7 @@ export default function Documents({ initialDocType = 'select', navigateTo, mode 
     bio: cvBio, technical_skills: cvTechSkills, soft_skills: cvSoftSkills,
     certifications: cvCertifications, work_experience: cvExperience, academic_background: cvEducation
   });
-  const buildCurrentCvDocument = () => createCvDocumentData(finalCvData, currentEditorData());
+  const buildCurrentCvDocument = (editor = currentEditorData()) => createCvDocumentData(finalCvData, editor, editor);
   const editCvContent = (patch) => {
     setFinalCvData((document) => applyManualCvEdits(document, patch));
     setHasUnpersistedCv(true);
@@ -902,64 +916,14 @@ export default function Documents({ initialDocType = 'select', navigateTo, mode 
     setters[field](value);
   };
 
-  const saveCvItemToProfile = async (item, confirmed) => {
-    if (!profile?.id || savingCvProfileItem.current) return;
-    const record = item.record;
-    const study = record && {
-      institution: record.institution ?? '', degree: record.degree ?? '',
-      start_date: record.start_date ?? '', end_date: record.end_date ?? '',
-    };
-    const id = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(record?.id) ? record.id : undefined;
-    const payload = study ? { kind: 'study', id, study, confirmed } : item;
-    savingCvProfileItem.current = true;
-    setSavingToProfile(true);
-    try {
-      const result = await apiRequest(`/profile/${profile.id}/cv-items`, 'POST', payload);
-      if (result.status === 'review') {
-        const { id: currentId, ...current } = result.current;
-        const describe = (entry) => `${entry.degree}, ${entry.institution} (${entry.start_date} a ${entry.end_date || 'en curso'})`;
-        showConfirm({
-          title: 'Actualizar estudio en Mi perfil',
-          message: `Guardado en Mi perfil · ${describe(current)}\nDesde este CV · ${describe(study)}`,
-          confirmLabel: 'Actualizar estudio',
-          variant: 'info',
-          onConfirm: () => void saveCvItemToProfile(item, { id: currentId, study: current }),
-        });
-      } else if (result.status === 'stale' || result.status === 'duplicate') {
-        toast.warning(result.status === 'stale'
-          ? 'El perfil cambió durante el guardado. Vuelve a intentarlo.'
-          : 'Hay varios estudios que coinciden. Revísalos en Mi perfil.');
-      } else if (result.status === 'saved' || result.status === 'unchanged') {
-        if (study && result.id && record.id !== result.id) {
-          setFinalCvData((document) => {
-            const entries = document?.academic_background ?? document?.education;
-            if (!entries || !entries.includes(record)) return document;
-            return applyManualCvEdits(document, {
-              academic_background: entries.map((entry) => entry === record ? { ...entry, id: result.id } : entry),
-            });
-          });
-          setHasUnpersistedCv(true);
-        }
-        toast.success(result.status === 'saved' ? 'Guardado en Mi perfil.' : 'Este dato ya está en Mi perfil.');
-      } else {
-        toast.error('No se pudo confirmar el guardado en Mi perfil.');
-      }
-    } catch (error) {
-      toast.error(error.message || 'No se pudo guardar en Mi perfil.');
-    } finally {
-      savingCvProfileItem.current = false;
-      setSavingToProfile(false);
-    }
-  };
-
-  const cvActionInProgress = generatingCv || downloadingCv || savingCvDraft || savingToProfile;
+  const cvActionInProgress = generatingCv || downloadingCv || savingCvDraft || savingCvChanges;
   const letterActionInProgress = generatingLetter || downloadingLetter || savingLetterDraft;
   const canUseSavedTargetInLetter = savedTargetRole && savedTargetDescription
     && (targetRole.trim() !== savedTargetRole || jobDescription.trim() !== savedTargetDescription);
-  const generatedTargetRole = finalCvData?.personal_info?.target_role ?? finalCvData?.target_role ?? finalCvData?.headline ?? '';
+  const generationTarget = getCvGenerationTarget(finalCvData);
   const needsCvRegeneration = Boolean(finalCvData) && (
-    cvTargetRole.trim() !== String(generatedTargetRole).trim()
-    || cvTargetJobDescription.trim() !== String(finalCvData.target_job_description ?? '').trim()
+    cvTargetRole.trim() !== generationTarget.target_role.trim()
+    || cvTargetJobDescription.trim() !== generationTarget.target_job_description.trim()
   );
 
   const letterSnapshot = { content: letterContent, company, targetRole, jobDescription, tone };
@@ -984,11 +948,39 @@ export default function Documents({ initialDocType = 'select', navigateTo, mode 
     });
   }, [hasUnsavedChanges]);
 
+  const handleSaveCvChanges = async () => {
+    if (!profile?.id || !finalCvData || cvActionInProgress || !cvProfileBaseline.current) return;
+    setSavingCvChanges(true);
+    setErrorMsg('');
+    try {
+      const current = snapshotCvProfileFields(buildCurrentCvDocument());
+      const changes = prepareCvProfileChanges(cvProfileBaseline.current, current, profile);
+      if (!Object.keys(changes.profile).length && !Object.keys(changes.skills).length
+        && !changes.work.upsert.length && !changes.work.remove.length
+        && !changes.academic.upsert.length && !changes.academic.remove.length) {
+        toast.info('No hay cambios del CV para guardar en Mi perfil.');
+        return;
+      }
+      const result = await apiRequest(`/profile/${profile.id}/from-cv`, 'PUT', changes);
+      if (!result.success || !result.profile) throw new Error('No se pudo confirmar el guardado en Mi perfil.');
+      cvProfileBaseline.current = current;
+      setProfile({ ...result.profile, work_experience: result.work, academic_background: result.academic });
+      toast.success('Cambios del CV guardados en Mi perfil.');
+    } catch (error) {
+      setErrorMsg(mapError(error));
+    } finally {
+      setSavingCvChanges(false);
+    }
+  };
+
   // PERSISTENCIA DE BORRADORES
   const persistCurrentCv = async (status, saveAsCopy = false) => {
     const editor = currentEditorData();
     const cvStyle = currentCvTheme();
-    const cvData = { ...buildCurrentCvDocument(), source_bio: editor.bio };
+    const cvData = {
+      ...buildCurrentCvDocument(editor), source_bio: editor.bio, generation_target: generationTarget,
+      profile_baseline: cvProfileBaseline.current,
+    };
     const targetId = saveAsCopy ? null : cvId;
     const copyTitle = copySourceTitle || (saveAsCopy ? cvTitle || 'CV' : '');
     const data = await apiRequest(targetId ? `/cv/${targetId}` : '/cv', targetId ? 'PUT' : 'POST', {
@@ -1008,7 +1000,7 @@ export default function Documents({ initialDocType = 'select', navigateTo, mode 
   };
 
   const handleSaveCvDraft = async (saveAsCopy = false) => {
-    if (!finalCvData || cvActionInProgress || needsCvRegeneration) return;
+    if (!finalCvData || cvActionInProgress) return;
     setSavingCvDraft(true);
     setErrorMsg('');
     setSuccessMsg('');
@@ -1023,7 +1015,7 @@ export default function Documents({ initialDocType = 'select', navigateTo, mode 
     }
   };
 
-  const canSaveCvBeforeExit = Boolean(finalCvData) && !needsCvRegeneration;
+  const canSaveCvBeforeExit = Boolean(finalCvData);
   const finishDocumentExit = () => {
     if (!pendingDocumentExit) return;
     confirmedDocumentExit.current = pendingDocumentExit;
@@ -1218,19 +1210,19 @@ export default function Documents({ initialDocType = 'select', navigateTo, mode 
     <div className="flex-1 min-h-full overflow-y-auto bg-slate-50 px-4 py-6 font-sans sm:px-6 lg:px-8 lg:py-8">
       <ConfirmDialog
         open={Boolean(pendingDocumentExit)}
-        title={isProfileEditor ? 'Tu perfil tiene cambios sin guardar' : docType === 'letter' ? 'Tu carta tiene cambios sin guardar' : 'Tu CV tiene cambios sin guardar'}
+        title={isProfileEditor ? 'Tu perfil tiene cambios sin guardar' : docType === 'letter' ? 'Tu carta tiene cambios sin guardar' : '¿Quieres guardar esta versión del CV?'}
         message={canSaveBeforeExit
           ? 'Guarda esta versión como borrador para continuar después, o sal sin guardar.'
           : docType === 'letter' && letterContent.trim()
             ? 'Regenera la carta para guardar una nueva versión como borrador.'
             : 'Puedes seguir editando o salir sin guardar estos cambios.'}
-        confirmLabel={canSaveBeforeExit ? (docType === 'letter' ? isManualLetterCopy : copySourceTitle) ? 'Guardar copia y salir' : docType === 'cv' && cvId ? 'Guardar cambios y salir' : 'Guardar borrador y salir' : 'Salir sin guardar'}
+        confirmLabel={canSaveBeforeExit ? (docType === 'letter' ? isManualLetterCopy : copySourceTitle) ? 'Guardar copia y salir' : 'Guardar borrador y salir' : 'Salir sin guardar'}
         cancelLabel="Seguir aquí"
         variant={canSaveBeforeExit ? 'info' : 'warning'}
         loading={isProfileEditor ? savingProfileData : docType === 'letter' ? letterActionInProgress : cvActionInProgress}
         onCancel={() => setPendingDocumentExit(null)}
         onConfirm={canSaveBeforeExit ? saveDocumentBeforeExit : finishDocumentExit}
-        alternateAction={canSaveBeforeExit ? { label: 'Salir sin guardar', onClick: finishDocumentExit } : undefined}
+        alternateAction={canSaveBeforeExit ? { label: docType === 'cv' ? 'Salir sin guardar borrador' : 'Salir sin guardar', onClick: finishDocumentExit } : undefined}
       />
       
       {errorMsg && (
@@ -2028,7 +2020,7 @@ export default function Documents({ initialDocType = 'select', navigateTo, mode 
                         <h3 className="text-sm font-bold text-slate-900 dark:text-white">{finalCvData ? 'Tu CV listo para revisar' : 'Vista previa con los datos de tu perfil'}</h3>
                         <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
                           {needsCvRegeneration
-                            ? 'La vacante cambió. Regenera el CV para actualizarlo antes de guardarlo o descargarlo.'
+                            ? 'Puedes guardar el borrador. Regenera el CV para adaptarlo a la nueva vacante antes de descargarlo.'
                             : copySourceTitle ? `Estás editando una copia de «${copySourceTitle}».`
                               : finalCvData ? 'Revisa y ajusta el contenido antes de guardar o descargar.' : 'Genera tu CV con IA para revisar el resultado antes de descargarlo o guardarlo.'}
                         </p>
@@ -2040,11 +2032,15 @@ export default function Documents({ initialDocType = 'select', navigateTo, mode 
                               <Pencil aria-hidden="true" className="h-4 w-4" />
                               {showCvContentEditor ? 'Cerrar editor' : 'Editar contenido'}
                             </button>
-                            <button type="button" onClick={() => handleSaveCvDraft()} disabled={cvActionInProgress || needsCvRegeneration} className="rounded-xl border border-indigo-200 px-4 py-2.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50 dark:border-indigo-800 dark:text-indigo-300 dark:hover:bg-indigo-950 cursor-pointer disabled:opacity-50">
-                              {savingCvDraft ? 'Guardando…' : copySourceTitle ? 'Guardar copia' : cvId ? 'Guardar cambios' : 'Guardar como borrador'}
+                            <button type="button" onClick={handleSaveCvChanges} disabled={cvActionInProgress}
+                              title="Guardar cambios en Mi perfil" className="rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-700 cursor-pointer disabled:opacity-50">
+                              {savingCvChanges ? 'Guardando en Mi perfil…' : 'Guardar cambios'}
+                            </button>
+                            <button type="button" onClick={() => handleSaveCvDraft()} disabled={cvActionInProgress} className="rounded-xl border border-indigo-200 px-4 py-2.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50 dark:border-indigo-800 dark:text-indigo-300 dark:hover:bg-indigo-950 cursor-pointer disabled:opacity-50">
+                              {savingCvDraft ? 'Guardando borrador…' : copySourceTitle ? 'Guardar copia' : 'Guardar borrador'}
                             </button>
                             {cvId && (
-                              <button type="button" onClick={() => handleSaveCvDraft(true)} disabled={cvActionInProgress || needsCvRegeneration} className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-bold hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50">
+                              <button type="button" onClick={() => handleSaveCvDraft(true)} disabled={cvActionInProgress} className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-bold hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50">
                                 Guardar como copia
                               </button>
                             )}
@@ -2057,7 +2053,6 @@ export default function Documents({ initialDocType = 'select', navigateTo, mode 
                       {showCvContentEditor && finalCvData && (
                         <fieldset disabled={cvActionInProgress} className="min-w-0">
                           <CvContentEditor document={buildCurrentCvDocument()} visibleSections={visibleSections} onChange={editCvContent}
-                            onSaveToProfile={saveCvItemToProfile} savingToProfile={savingToProfile}
                             onContactChange={editCvContact} onVisibilityChange={(key, visible) => setVisibleSections((current) => ({ ...current, [key]: visible }))} />
                         </fieldset>
                       )}

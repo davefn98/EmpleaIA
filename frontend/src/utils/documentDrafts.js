@@ -5,6 +5,19 @@ const text = (value) => typeof value === 'string' ? value : '';
 const list = (value) => Array.isArray(value) ? value : [];
 const object = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 const personalFields = ['first_name', 'last_name', 'email', 'phone', 'location', 'linkedin', 'portfolio', 'career', 'target_role'];
+const personalInfoOf = (document) => Object.keys(object(document.personal_info)).length ? document.personal_info : document;
+const savedTargetRole = (document, personal) => Object.hasOwn(personal, 'target_role')
+  ? text(personal.target_role)
+  : text(document.target_role) || text(document.headline);
+
+export function getCvGenerationTarget(cvData) {
+  const document = object(cvData);
+  const savedTarget = object(document.generation_target);
+  return {
+    target_role: text(savedTarget.target_role ?? savedTargetRole(document, personalInfoOf(document))),
+    target_job_description: text(savedTarget.target_job_description ?? document.target_job_description),
+  };
+}
 
 export function cvEditorSnapshot(editor) {
   const source = object(editor);
@@ -44,7 +57,7 @@ export function readStoredCvTheme(storage) {
 /** A saved document is its own source; missing historical fields stay empty. */
 export function restoreCvDocument(cvData) {
   const data = object(cvData);
-  const personal = Object.keys(object(data.personal_info)).length ? data.personal_info : data;
+  const personal = personalInfoOf(data);
   const profile = Object.fromEntries(personalFields.map((field) => [field, text(personal[field])]));
   const technical = data.technical_skills ?? data.skills_categories ?? data.skill_categories ?? data.skills;
   const categories = technical?.prioritized ?? technical?.categories ?? technical?.technical ?? technical;
@@ -54,7 +67,7 @@ export function restoreCvDocument(cvData) {
     .flatMap(([, values]) => list(values));
   return {
     ...profile,
-    target_role: Object.hasOwn(personal, 'target_role') ? profile.target_role : text(data.target_role) || text(data.headline),
+    target_role: savedTargetRole(data, personal),
     target_job_description: text(data.target_job_description),
     cv_focus: text(data.cv_focus) || 'ATS',
     bio: text(data.professional_summary ?? data.profile_summary ?? data.summary ?? data.bio),

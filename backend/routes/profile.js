@@ -4,8 +4,8 @@ import { requireAuth } from '../lib/authMiddleware.js';
 import { parseCvRaw } from '../services/cvService.js';
 import { importedCvToProfile } from '../services/cvImportData.js';
 import { extractCvText } from '../lib/fileTextExtractor.js';
-import { cvProfileItemSchema, fullProfileUpdateSchema } from '../validators/profileValidator.js';
-import { saveCvSkillToProfile, saveCvStudyToProfile } from '../services/cvProfileItemService.js';
+import { cvProfileChangesSchema, cvProfileItemSchema, fullProfileUpdateSchema } from '../validators/profileValidator.js';
+import { saveCvExperienceToProfile, saveCvSkillToProfile, saveCvStudyToProfile } from '../services/cvProfileItemService.js';
 
 const router = Router();
 
@@ -107,23 +107,52 @@ router.put('/profile/:userId', requireAuth, async (req, res) => {
   }
 });
 
+const cvProfileItemHandlers = {
+  study: { save: saveCvStudyToProfile, invalid: 'Revisa la institución, el título y las fechas del estudio.' },
+  experience: { save: saveCvExperienceToProfile, invalid: 'Revisa el puesto, la empresa, las fechas y la extensión de la descripción o responsabilidades.' },
+  skill: { save: saveCvSkillToProfile, invalid: 'Escribe una habilidad de hasta 100 caracteres.' },
+};
+
 router.post('/profile/:userId/cv-items', requireAuth, async (req, res) => {
   const parsed = cvProfileItemSchema.safeParse(req.body);
   if (!parsed.success) {
-    const error = req.body?.kind === 'study'
-      ? 'Revisa la institución, el título y las fechas del estudio.'
-      : 'Escribe una habilidad de hasta 100 caracteres.';
+    const kind = req.body?.kind;
+    const error = typeof kind === 'string' && Object.hasOwn(cvProfileItemHandlers, kind)
+      ? cvProfileItemHandlers[kind].invalid : 'Selecciona un dato del CV para guardar.';
     return res.status(400).json({ error });
   }
 
   try {
     const item = parsed.data;
-    const save = item.kind === 'study' ? saveCvStudyToProfile : saveCvSkillToProfile;
+    const { save } = cvProfileItemHandlers[item.kind];
     return res.json(await save(req.db, req.user.id, item));
   } catch (error) {
     console.error('[/profile/cv-items] Error:', error.code || error.name);
     return res.status(500).json({ error: 'No se pudo guardar el dato en Mi perfil. Vuelve a intentarlo.' });
   }
+});
+
+router.put('/profile/:userId/from-cv', requireAuth, async (req, res) => {
+  if (req.params.userId !== req.user.id) {
+    return res.status(403).json({ error: 'Solo puedes actualizar tu propio perfil.' });
+  }
+  const parsed = cvProfileChangesSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(422).json({ error: 'Revisa los datos de contacto, los registros y sus fechas antes de guardar en Mi perfil.' });
+  }
+  const { data, error } = await req.db.rpc('apply_current_user_cv_profile_changes', { p_changes: parsed.data });
+  if (!error) return res.json({ success: true, ...data });
+  if (error.code === 'PGRST202' || error.code === '42883') {
+    return res.status(503).json({ error: 'Falta aplicar la migración v19 para guardar los cambios del CV en Mi perfil.' });
+  }
+  if (error.code === '40001') {
+    return res.status(409).json({ error: 'Un registro ya no está disponible en Mi perfil. Reabre el CV y revisa los cambios.' });
+  }
+  if (['22007', '22008', '23502', '23514'].includes(error.code)) {
+    return res.status(422).json({ error: 'Completa el puesto y la empresa o el título y la institución. Revisa las fechas de los registros editados.' });
+  }
+  console.error('[/profile/from-cv] Error:', error.code);
+  return res.status(500).json({ error: 'No se pudieron guardar los cambios en Mi perfil. Vuelve a intentarlo.' });
 });
 
 router.put('/profile/:userId/full', requireAuth, async (req, res) => {

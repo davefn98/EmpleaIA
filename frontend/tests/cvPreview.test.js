@@ -8,6 +8,7 @@ import react from '@vitejs/plugin-react';
 import { createServer } from 'vite';
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const templates = ['classic', 'modern-sidebar', 'minimal', 'executive', 'tech', 'creative-simple'];
 let vite;
 let CVPreview;
 let normalizeCvData;
@@ -159,8 +160,29 @@ test('colecciones históricas malformadas no dejan la pantalla del CV en blanco'
   assert.doesNotThrow(() => renderToStaticMarkup(React.createElement(CVPreview, { cvData: { work_experience: 'texto antiguo', academic_background: {} } })));
 });
 
+test('las seis plantillas muestran la empresa encima de sus cargos visibles, incluso cuando solo tiene uno', () => {
+  const cvData = {
+    work_experience: [
+      { company: 'Pacífico Seguros', role: 'Arquitecto de Soluciones', start_date: '2025-01-01', description: 'Diseñó servicios' },
+      { role: 'Consultor' },
+      { company: 'Empresa Distinta', role: 'Instructor' },
+      { company: '  PACIFICO   SEGUROS ', role: 'Practicante de Datos', period: '2024-01 a 2024-06', bullets: ['Creó consultas'] },
+      { role: 'Independiente' },
+      { company: 'Pacífico Seguros', role: 'Puesto oculto', hidden_from_cv: true }
+    ]
+  };
+  const expectedOrder = /Pacífico Seguros[\s\S]+Arquitecto de Soluciones[\s\S]+2025-01-01 - Actual[\s\S]+Diseñó servicios[\s\S]+Practicante de Datos[\s\S]+2024-01 a 2024-06[\s\S]+Creó consultas[\s\S]+Consultor[\s\S]+Empresa Distinta[\s\S]+Instructor[\s\S]+Independiente/;
+
+  for (const template of templates) {
+    const html = renderToStaticMarkup(React.createElement(CVPreview, { cvData, theme: { template } }));
+
+    assert.equal(html.match(/pac[íi]fico\s+seguros/gi)?.length, 1, template);
+    assert.match(html, expectedOrder, template);
+    assert.doesNotMatch(html, /Puesto oculto/, template);
+  }
+});
+
 test('las seis plantillas renderizan el contrato y los marcadores de paginación del PDF', () => {
-  const templates = ['classic', 'modern-sidebar', 'minimal', 'executive', 'tech', 'creative-simple'];
   const renderedTemplates = [];
   const longBullet = 'Implementó una mejora medible y documentada. '.repeat(20);
   const props = {

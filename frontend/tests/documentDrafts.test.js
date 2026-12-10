@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyManualCvEdits, createCvDocumentData, prepareCvGeneration, restoreCvDocument, restoreCvTheme, restoreLetterDocument, letterContextSnapshot, updateCvDocumentData, readStoredCvTheme } from '../src/utils/documentDrafts.js';
+import { applyManualCvEdits, createCvDocumentData, getCvGenerationTarget, prepareCvGeneration, restoreCvDocument, restoreCvTheme, restoreLetterDocument, letterContextSnapshot, updateCvDocumentData, readStoredCvTheme } from '../src/utils/documentDrafts.js';
 
 const generated = {
   headline: 'Backend Engineer | AWS', professional_summary: 'Resumen de la versión guardada',
@@ -46,6 +46,24 @@ test('un borrador antiguo no inventa datos personales que no fueron guardados', 
   assert.equal(restored.first_name, '');
   assert.equal(restored.email, '');
   assert.equal(restored.target_role, generated.headline);
+});
+
+test('guardar una vacante editada conserva la vacante de generación al reabrir el borrador', () => {
+  const original = { ...generated, target_job_description: 'Vacante generada' };
+  const generationTarget = getCvGenerationTarget(original);
+  assert.equal(generationTarget.target_role, generated.headline);
+
+  const draft = {
+    ...createCvDocumentData(original, { ...personal, target_job_description: 'Vacante editada' }),
+    generation_target: generationTarget,
+  };
+  const reopened = JSON.parse(JSON.stringify(draft));
+  assert.equal(restoreCvDocument(reopened).target_role, personal.target_role);
+  assert.equal(restoreCvDocument(reopened).target_job_description, 'Vacante editada');
+  assert.deepEqual(getCvGenerationTarget(reopened), {
+    target_role: generated.headline,
+    target_job_description: 'Vacante generada',
+  });
 });
 
 test('reabrir la copia conserva las habilidades agrupadas y los registros ocultos para editarlos de nuevo', () => {

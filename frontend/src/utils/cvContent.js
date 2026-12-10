@@ -1,5 +1,7 @@
 export const hasCvText = (...values) => values.some((value) => typeof value === 'string' && value.trim());
 
+export const getCvExperienceDescription = (record) => record.impact_description || record.description || '';
+
 export function toCvTextList(value) {
   if (!value) return [];
   return (Array.isArray(value) ? value : [value])

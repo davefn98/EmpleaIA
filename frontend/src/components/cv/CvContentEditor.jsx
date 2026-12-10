@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { normalizeCvData } from './CVPreview';
-import { hasCvEducation, hasCvExperience, hasCvText } from '../../utils/cvContent';
+import { getCvExperienceDescription, hasCvEducation, hasCvExperience, hasCvText } from '../../utils/cvContent';
 
 const sections = [
   ['contact', 'Datos de contacto'], ['summary', 'Sobre mí'], ['experience', 'Experiencia'],
@@ -33,7 +33,7 @@ function Visibility({ label, shown, unavailable, onChange }) {
   );
 }
 
-function RecordsEditor({ records, kind, sectionShown, onChange, onSaveToProfile, savingToProfile }) {
+function RecordsEditor({ records, kind, sectionShown, onChange }) {
   const isExperience = kind === 'experience';
   const fields = isExperience ? experienceFields : educationFields;
   const name = isExperience ? 'puesto' : 'estudio';
@@ -92,26 +92,23 @@ function RecordsEditor({ records, kind, sectionShown, onChange, onSaveToProfile,
                   );
                 })}
                 {record.period && !record.start_date && <p className="text-xs text-slate-500 dark:text-slate-400">Periodo guardado: {record.period}</p>}
-                {onSaveToProfile && (
-                  <button type="button" className={`${actionClass} disabled:opacity-50`} disabled={savingToProfile || !hasContent}
-                    onClick={() => onSaveToProfile({ kind: 'study', record })}>
-                    Guardar también en Mi perfil
-                  </button>
-                )}
                 {isExperience && (
                   <>
                     <label className="block text-xs font-medium">
                       Descripción del puesto
-                      <textarea className={inputClass} rows={2} value={record.impact_description ?? record.description ?? ''} onChange={(event) => update(index, { impact_description: '', description: event.target.value })} />
+                      <textarea className={inputClass} rows={2} value={getCvExperienceDescription(record)}
+                        onChange={(event) => update(index, { impact_description: '', description: event.target.value })} />
                     </label>
                     <label className="block text-xs font-medium">
                       Responsabilidades (una por línea)
                       <textarea className={inputClass} rows={5} value={bulletText.join('\n')}
                         onChange={(event) => update(index, { bullets: event.target.value.split('\n') })} />
                     </label>
-                    <button type="button" className={actionClass} disabled={bulletText.length < 2}
-                      onClick={() => update(index, { bullets: [...bulletText].reverse() })}>Invertir el orden de las viñetas</button>
                   </>
+                )}
+                {isExperience && bulletText.length >= 2 && (
+                  <button type="button" className="min-h-8 rounded-md px-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                    onClick={() => update(index, { bullets: [...bulletText].reverse() })}>Invertir viñetas</button>
                 )}
               </div>
             </details>
@@ -135,7 +132,7 @@ function RecordsEditor({ records, kind, sectionShown, onChange, onSaveToProfile,
   );
 }
 
-function SkillsEditor({ cv, onChange, onSaveToProfile, savingToProfile }) {
+function SkillsEditor({ cv, onChange }) {
   const [newSkill, setNewSkill] = useState('');
   const [destination, setDestination] = useState('technical');
   const { skillCategories, softSkills } = cv;
@@ -174,14 +171,9 @@ function SkillsEditor({ cv, onChange, onSaveToProfile, savingToProfile }) {
           <p className="mb-1 text-xs font-semibold">{label}</p>
           <div className="flex flex-wrap gap-1.5">
             {[...new Set(skills)].map((skill) => (
-              <div key={skill} className="flex flex-wrap items-center gap-x-2 rounded-lg border border-slate-300 px-2 py-1.5 text-xs dark:border-slate-600">
-                <button type="button" aria-label={`Quitar ${skill} de ${label}`} className="font-semibold hover:text-rose-700" onClick={() => remove(skill)}>{skill} ×</button>
-                <button type="button" disabled={savingToProfile} aria-label={`Guardar también en Mi perfil la habilidad ${skill}`}
-                  className="font-semibold text-indigo-700 underline underline-offset-2 disabled:opacity-50 dark:text-indigo-300"
-                  onClick={() => onSaveToProfile({ kind: 'skill', name: skill, type: key === 'soft' ? 'soft' : 'technical' })}>
-                  Guardar también en Mi perfil
-                </button>
-              </div>
+              <button key={skill} type="button" aria-label={`Quitar ${skill} de ${label}`}
+                className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs font-semibold hover:text-rose-700 dark:border-slate-600 dark:hover:text-rose-300"
+                onClick={() => remove(skill)}>{skill} ×</button>
             ))}
           </div>
         </div>
@@ -201,7 +193,7 @@ function SkillsEditor({ cv, onChange, onSaveToProfile, savingToProfile }) {
   );
 }
 
-export default function CvContentEditor({ document, visibleSections, onChange, onContactChange, onVisibilityChange, onSaveToProfile, savingToProfile }) {
+export default function CvContentEditor({ document, visibleSections, onChange, onContactChange, onVisibilityChange }) {
   const [section, setSection] = useState('summary');
   const selectId = useId();
   const cv = normalizeCvData(document.personal_info, document);
@@ -255,7 +247,8 @@ export default function CvContentEditor({ document, visibleSections, onChange, o
           {visibility('experience', 'la sección de experiencia', recordSectionNotice(
             work, hasCvExperience, experienceShown, 'Todavía no hay experiencia para mostrar.', 'Todos los puestos están ocultos.'
           ))}
-          <RecordsEditor key="experience" records={work} kind="experience" sectionShown={experienceShown} onChange={(records) => onChange({ work_experience: records })} />
+          <RecordsEditor key="experience" records={work} kind="experience" sectionShown={experienceShown}
+            onChange={(records) => onChange({ work_experience: records })} />
         </>
       )}
       {section === 'education' && (
@@ -264,17 +257,16 @@ export default function CvContentEditor({ document, visibleSections, onChange, o
             education, hasCvEducation, educationShown, 'Todavía no hay estudios para mostrar.', 'Todos los estudios están ocultos.'
           ))}
           <RecordsEditor key="education" records={education} kind="education" sectionShown={educationShown}
-            onChange={(records) => onChange({ academic_background: records })} onSaveToProfile={onSaveToProfile} savingToProfile={savingToProfile} />
+            onChange={(records) => onChange({ academic_background: records })} />
         </>
       )}
       {section === 'skills' && (
         <>
           {visibility('skillsTech', 'las habilidades técnicas', cv.technicalSkills.length || cv.certifications.length ? undefined : 'Todavía no hay habilidades técnicas ni certificaciones para mostrar.')}
           {visibility('skillsSoft', 'las habilidades blandas', cv.softSkills.length ? undefined : 'Todavía no hay habilidades blandas para mostrar.')}
-          <SkillsEditor cv={cv} onChange={onChange} onSaveToProfile={onSaveToProfile} savingToProfile={savingToProfile} />
+          <SkillsEditor cv={cv} onChange={onChange} />
         </>
       )}
-      <p className="text-xs text-slate-500 dark:text-slate-400">Los cambios se aplican a este CV. Puedes guardar estudios y habilidades también en Mi perfil.</p>
     </section>
   );
 }

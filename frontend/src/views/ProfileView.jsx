@@ -3,6 +3,7 @@ import { supabase } from '../utils/supabaseClient';
 import { apiRequest } from '../utils/api';
 import { loadUserSnapshot } from '../utils/userDataApi';
 import { protectUnsavedChanges } from '../utils/unsavedChanges';
+import { groupWorkExperienceByCompany } from '../utils/workExperience';
 import { 
   User, 
   Briefcase, 
@@ -336,14 +337,20 @@ export default function ProfileView({ navigateTo, onProfileSaved }) {
               </h3>
               
               <div className="space-y-4">
-                {work.map((exp, idx) => (
-                  <div key={idx} className="border-b border-slate-100 pb-4 last:border-0 last:pb-0 space-y-1 text-xs">
-                    <div className="flex justify-between items-baseline font-bold text-slate-900">
-                      <span className="text-[12px]">{exp.role}</span>
-                      <span className="text-[10px] text-slate-450 font-semibold">{exp.start_date} - {exp.end_date || 'Actual'}</span>
+                {groupWorkExperienceByCompany(work).map(({ company, roles }, idx) => (
+                  <div key={roles[0].id ?? idx} className="border-b border-slate-100 pb-4 last:border-0 last:pb-0 text-xs">
+                    {company && <h4 className="mb-2 font-bold text-indigo-600">{company}</h4>}
+                    <div className={company ? 'space-y-3 border-l border-indigo-200 pl-3 dark:border-indigo-700' : undefined}>
+                      {roles.map((exp, roleIndex) => (
+                        <div key={exp.id ?? roleIndex} className="space-y-1">
+                          <div className="flex flex-wrap justify-between items-baseline gap-x-3 font-bold text-slate-900">
+                            <span className="text-[12px]">{exp.role}</span>
+                            <span className="text-[10px] text-slate-450 font-semibold">{exp.start_date} - {exp.end_date || 'Actual'}</span>
+                          </div>
+                          <p className="text-slate-600 leading-relaxed whitespace-pre-wrap mt-1.5">{exp.description}</p>
+                        </div>
+                      ))}
                     </div>
-                    <div className="text-[10.5px] font-bold text-indigo-600">{exp.company}</div>
-                    <p className="text-slate-600 leading-relaxed whitespace-pre-wrap mt-1.5">{exp.description}</p>
                   </div>
                 ))}
                 {work.length === 0 && (

@@ -123,12 +123,26 @@ const cvStudySchema = z.object({
   message: 'La fecha de fin debe ser igual o posterior a la fecha de inicio.',
 });
 
+const cvExperienceSchema = workSchema.extend({
+  start_date: dateText.pipe(z.string().date()),
+  end_date: dateText.transform((value) => value || null),
+  achievements: workSchema.shape.achievements.default([]),
+}).refine((experience) => !experience.end_date || experience.end_date >= experience.start_date, {
+  message: 'La fecha de fin debe ser igual o posterior a la fecha de inicio.',
+});
+
 export const cvProfileItemSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('study'),
     id: z.string().uuid().optional(),
     study: cvStudySchema,
     confirmed: z.object({ id: z.string().uuid(), study: cvStudySchema }).strict().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('experience'),
+    id: z.string().uuid().optional(),
+    experience: cvExperienceSchema,
+    confirmed: z.object({ id: z.string().uuid(), revision: z.string().regex(/^[a-f0-9]{64}$/) }).strict().optional(),
   }).strict(),
   z.object({
     kind: z.literal('skill'),
@@ -145,6 +159,29 @@ export const fullProfileUpdateSchema = z.object({
   }),
   academic_background: z.array(academicSchema).max(100),
   work_experience: z.array(workSchema).max(100),
+}).strict();
+
+const cvProfileRecordChanges = (fields) => z.object({
+  remove: z.array(z.string().uuid()).max(100),
+  upsert: z.array(z.object({
+    id: z.string().uuid(),
+    is_new: z.boolean(),
+    fields,
+  }).strict()).max(100),
+}).strict();
+
+const cvSkillChanges = z.object({
+  add: z.array(z.string().trim().min(1).max(100)).max(100),
+  remove: z.array(z.string().trim().min(1).max(100)).max(100),
+}).strict().optional();
+
+export const cvProfileChangesSchema = z.object({
+  profile: profileUpdateSchema.pick({
+    first_name: true, last_name: true, phone: true, location: true, linkedin: true, portfolio: true, bio: true,
+  }).extend({ contact_email: z.string().trim().email().max(320).or(z.literal('')).optional() }),
+  skills: z.object({ technical_skills: cvSkillChanges, soft_skills: cvSkillChanges }).strict(),
+  work: cvProfileRecordChanges(workSchema.partial()),
+  academic: cvProfileRecordChanges(academicSchema.partial()),
 }).strict();
 
 export function classifyProfileState(profile, academicBackground = [], workExperience = []) {
